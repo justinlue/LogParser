@@ -6,10 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { loadDictionary } from './src/dictionary.js';
 import { extractSn } from './src/sn.js';
 import { parseRawText } from './src/parser.js';
-import { formatRecord } from './src/formatter.js';
+import { formatRecord, setTimezoneOffsetHours } from './src/formatter.js';
 
 const DEFAULT_DICTIONARY_PATH = fileURLToPath(new URL('./event_trace.csv', import.meta.url));
 const SN_VALUE_REGEX = /^[A-Za-z0-9]{15}$/;
+const DEFAULT_TZ_OFFSET_HOURS = 8;
 
 function createDefaultIo() {
   return {
@@ -18,7 +19,27 @@ function createDefaultIo() {
     readFile: filePath => fs.readFileSync(filePath, 'utf8'),
     writeFile: (filePath, data) => fs.writeFileSync(filePath, data, 'utf8'),
     spawn: (command, cmdArgs, options) => execFileSync(command, cmdArgs, options),
+    env: process.env,
   };
+}
+
+function resolveTzOffset(tzFlag, env) {
+  if (tzFlag !== undefined) {
+    const trimmed = String(tzFlag).trim();
+    const parsed = Number(trimmed);
+    if (trimmed === '' || !Number.isFinite(parsed)) {
+      throw new Error(`--tz must be a finite number of hours, got: ${tzFlag}`);
+    }
+    return parsed;
+  }
+  const envVal = env?.TIMEZONE_OFFSET_HOURS;
+  if (envVal !== undefined && String(envVal).trim() !== '') {
+    const parsed = Number(envVal);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return DEFAULT_TZ_OFFSET_HOURS;
 }
 
 function writeError(runtime, message) {
@@ -26,20 +47,43 @@ function writeError(runtime, message) {
   return 1;
 }
 
+function normalizeArgs(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === '--') {
+      out.push(...args.slice(i));
+      break;
+    }
+    if (token === '--tz' && i + 1 < args.length && /^-\d+(\.\d+)?$/.test(args[i + 1])) {
+      out.push(`--tz=${args[i + 1]}`);
+      i += 1;
+      continue;
+    }
+    out.push(token);
+  }
+  return out;
+}
+
 export function runLp(args, io = {}) {
   const runtime = { ...createDefaultIo(), ...io };
   try {
     const { values } = parseArgs({
-      args,
+      args: normalizeArgs(args),
       options: {
         file: { type: 'string' },
         sn: { type: 'string' },
+        tz: { type: 'string' },
+        output: { type: 'string' },
       },
       strict: true,
     });
 
     if (!values.file) {
       throw new Error('--file is required');
+    }
+    if (values.output !== undefined && values.output.trim() === '') {
+      throw new Error('--output requires a non-empty file path');
     }
 
     let sn;
@@ -51,6 +95,8 @@ export function runLp(args, io = {}) {
     } else {
       sn = extractSn(path.basename(values.file));
     }
+
+    setTimezoneOffsetHours(resolveTzOffset(values.tz, runtime.env));
 
     const rawText = runtime.readFile(values.file);
     const dictionary = runtime.dictionary ?? loadDictionary(DEFAULT_DICTIONARY_PATH);
@@ -67,7 +113,11 @@ export function runLp(args, io = {}) {
       })),
     ];
 
-    runtime.stdout(lines.join('\n') + '\n');
+    const payload = lines.join('\n') + '\n';
+    if (values.output !== undefined) {
+      runtime.writeFile(values.output, payload);
+    }
+    runtime.stdout(payload);
     return 0;
   } catch (err) {
     return writeError(runtime, err instanceof Error ? err.message : String(err));
