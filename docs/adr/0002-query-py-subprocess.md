@@ -1,0 +1,3 @@
+# query.py called as subprocess from the Node CLI
+
+The `lp` CLI spawns `query.py` via `execFileSync` for cloud log retrieval rather than porting the cloud SDK calls to Node. The Aliyun SLS and Tencent CLS client libraries, VIN-to-SN resolution logic, dual-provider merging, and authentication handling are already implemented and tested in `query.py`; replicating them in Node would be substantial work with no functional benefit. The Node CLI reads the Download Cache written by `query.py`, then runs records through the existing Node parse pipeline. This matches the pattern already used by the Express server.
