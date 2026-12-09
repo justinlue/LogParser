@@ -453,6 +453,52 @@ test('runLp --sn fetches logs via subprocess from saved Download Cache JSON and 
   });
 });
 
+test('runLp routes Download Cache converted CSV write through injected io.writeFile when io.saveConvertedCsv is not supplied', () => {
+  const sn = 'NSBTESTWRITE001';
+  const downloadsDir = fileURLToPath(new URL('../downloads', import.meta.url));
+  const expectedCsvPath = path.join(downloadsDir, `raw_${sn}_converted.csv`);
+  const cachePath = `/cache/downloads/raw_${sn}.json`;
+  const cacheJson = JSON.stringify({
+    datas: [{ FG_log_0: '1777815062 6 2004 2 1 128' }],
+    sn,
+  });
+  const writes = [];
+  let out = '';
+  let err = '';
+
+  try {
+    const code = runLp(['--sn', sn], {
+      spawn: () => JSON.stringify({ saved: cachePath, sn, vin_sn: null }),
+      readFile: filePath => {
+        assert.equal(filePath, cachePath);
+        return cacheJson;
+      },
+      writeFile: (filePath, data) => {
+        writes.push({ filePath, data });
+      },
+      stdout: chunk => { out += chunk; },
+      stderr: chunk => { err += chunk; },
+      dictionary: DICT,
+    });
+
+    assert.equal(code, 0);
+    assert.equal(err, '');
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].filePath, expectedCsvPath);
+    assert.ok(writes[0].data.startsWith('FG_log_0,'));
+    assert.ok(writes[0].data.includes('1777815062 6 2004 2 1 128'));
+    assert.equal(fs.existsSync(expectedCsvPath), false);
+
+    const lines = parseNdjson(out);
+    assert.equal(lines.length, 2);
+    assert.deepEqual(lines[0], { type: 'meta', sn, recordCount: 1 });
+  } finally {
+    if (fs.existsSync(expectedCsvPath)) {
+      fs.rmSync(expectedCsvPath, { force: true });
+    }
+  }
+});
+
 test('runLp --vin alone resolves to an SN and fetches logs without warning', () => {
   const spawnCalls = [];
   const cachePath = '/cache/downloads/raw_NSBB22100D59F7B.json';
@@ -752,6 +798,24 @@ test('runLp emits JSON error on stderr when subprocess returns error JSON or inv
   assertJsonError(badCode, invalidJson.stdout(), invalidJson.stderr(), /invalid JSON response from query\.py/);
 });
 
+test('runLp emits JSON error on stderr and exits 1 when Download Cache JSON is corrupt or truncated', () => {
+  const cases = [
+    { saved: 'downloads/raw_NSBB22100D59F7B.json', content: '{"datas": [{"FG_log_0": "1777815062' },
+    { saved: 'downloads/raw_NSBB22100D59F7B.JSON', content: 'not json at all' },
+    { saved: 'downloads/raw_NSBB22100D59F7B.cache', content: '  {"datas": [truncated' },
+    { saved: 'downloads/raw_NSBB22100D59F7B.cache', content: '  [{"broken":' },
+  ];
+
+  for (const { saved, content } of cases) {
+    const { io, stdout, stderr } = makeTestIo({
+      spawn: () => JSON.stringify({ saved, sn: 'NSBB22100D59F7B', vin_sn: null }),
+      readFile: () => content,
+    });
+    const code = runLp(['--sn', 'NSBB22100D59F7B'], io);
+    assertJsonError(code, stdout(), stderr(), /invalid Download Cache JSON/);
+  }
+});
+
 test('runLp rejects invalid --sn in cloud mode and --file combined with --vin without spawning', () => {
   let spawned = false;
   const badSn = makeTestIo({
@@ -767,6 +831,18 @@ test('runLp rejects invalid --sn in cloud mode and --file combined with --vin wi
   const comboCode = runLp(['--file', 'raw_NSB023567819006.txt', '--vin', 'LSV2BDDG6SN016885'], fileWithVin.io);
   assertJsonError(comboCode, fileWithVin.stdout(), fileWithVin.stderr(), /--vin/);
   assert.equal(spawned, false);
+});
+
+test('runLp rejects empty --file even when --sn is provided without spawning subprocess', () => {
+  for (const emptyPath of ['', '   ']) {
+    let spawned = false;
+    const { io, stdout, stderr } = makeTestIo({
+      spawn: () => { spawned = true; return '{}'; },
+    });
+    const code = runLp(['--file', emptyPath, '--sn', 'NSB023567819006'], io);
+    assertJsonError(code, stdout(), stderr(), /--file/);
+    assert.equal(spawned, false);
+  }
 });
 
 test('runLp applies --tz and --output on cloud fetch path and validates them before spawning', () => {
