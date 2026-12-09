@@ -4,14 +4,18 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `npm run lp -- --file raw_<SN>.txt` emits a valid NDJSON stream (meta line then records)
-- [ ] Meta line carries `type: "meta"`, `sn`, and `recordCount`
-- [ ] Each record line carries `type: "record"`, `time`, `eventId`, `source`, `message`
-- [ ] SN is extracted from the filename; `--sn` overrides
-- [ ] Invalid SN emits JSON error on stderr and exits non-zero
-- [ ] Missing or unreadable file emits JSON error on stderr and exits non-zero
-- [ ] Empty parse emits meta with `recordCount: 0` and no record lines
-- [ ] `runLp(args, io)` accepts injected subprocess spawner, stdout/stderr writers, and file-write
-- [ ] `tests/cli.test.js` exists and covers the above paths using `node:test`
+- [x] `npm run lp -- --file raw_<SN>.txt` emits a valid NDJSON stream (meta line then records)
+- [x] Meta line carries `type: "meta"`, `sn`, and `recordCount`
+- [x] Each record line carries `type: "record"`, `time`, `eventId`, `source`, `message`
+- [x] SN is extracted from the filename; `--sn` overrides
+- [x] Invalid SN emits JSON error on stderr and exits non-zero
+- [x] Missing or unreadable file emits JSON error on stderr and exits non-zero
+- [x] Empty parse emits meta with `recordCount: 0` and no record lines
+- [x] `runLp(args, io)` accepts injected subprocess spawner, stdout/stderr writers, and file-write
+- [x] `tests/cli.test.js` exists and covers the above paths using `node:test`
+
+## Comments
+
+- Implemented on branch `feat/lp-cli` in commit `5473e96` (code review cleanups in `4d137f7`). All acceptance criteria verified via `npm test` (114/114 passing).
