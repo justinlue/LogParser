@@ -160,6 +160,28 @@ function invokeQueryScript(queryArgs, runtime) {
   return result;
 }
 
+function normalizeReceiveTimes(rawTimes) {
+  if (!Array.isArray(rawTimes)) {
+    throw new Error('unexpected response from query.py: missing receive_times array');
+  }
+  const normalized = rawTimes.map(value => {
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) {
+        throw new Error('unexpected response from query.py: invalid receive_times entry');
+      }
+      return value;
+    }
+    if (typeof value === 'string' && value.trim() !== '') {
+      const parsed = Number(value.trim());
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+    throw new Error('unexpected response from query.py: invalid receive_times entry');
+  });
+  return normalized.sort((a, b) => a - b);
+}
+
 function resolveCloudPayload(result, requestedSn, runtime) {
   if (result && typeof result.saved === 'string') {
     const content = runtime.readFile(result.saved);
@@ -206,12 +228,21 @@ export function runLp(args, io = {}) {
         start: { type: 'string' },
         end: { type: 'string' },
         source: { type: 'string' },
+        'times-only': { type: 'boolean', default: false },
         tz: { type: 'string' },
         output: { type: 'string' },
       },
       strict: true,
     });
 
+    const timesOnly = Boolean(values['times-only']);
+
+    if (timesOnly && values.file !== undefined) {
+      throw new Error('--times-only cannot be used with --file');
+    }
+    if (timesOnly && !values.sn && !values.vin) {
+      throw new Error('--times-only requires --sn or --vin');
+    }
     if (!values.file && !values.sn && !values.vin) {
       throw new Error('provide --file, --sn, or --vin');
     }
@@ -249,9 +280,29 @@ export function runLp(args, io = {}) {
         start: values.start,
         end: values.end,
         source,
+        timesOnly,
       });
       const result = invokeQueryScript(queryArgs, runtime);
       warning = snVinMismatchWarning({ sn: requestedSn, vin: requestedVin, vinSn: result?.vin_sn });
+      if (timesOnly) {
+        const resolvedSn = validateSn(result?.sn || requestedSn);
+        const receiveTimes = normalizeReceiveTimes(result?.receive_times);
+        const meta = {
+          type: 'meta',
+          sn: resolvedSn,
+          vin_sn: result?.vin_sn ?? null,
+          receiveTimes,
+        };
+        if (warning) {
+          meta.warning = warning;
+        }
+        const payload = JSON.stringify(meta) + '\n';
+        if (values.output !== undefined) {
+          runtime.writeFile(values.output, payload);
+        }
+        runtime.stdout(payload);
+        return 0;
+      }
       ({ sn, rawText } = resolveCloudPayload(result, requestedSn, runtime));
     }
 
