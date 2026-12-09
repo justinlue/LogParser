@@ -24,6 +24,7 @@ function makeTestIo(overrides = {}) {
     stderr: chunk => { err += chunk; },
     readFile: () => SAMPLE_RAW,
     writeFile: () => {},
+    saveConvertedCsv: () => {},
     spawn: () => { throw new Error('unexpected spawn'); },
     dictionary: DICT,
     env: {},
@@ -384,4 +385,430 @@ test('cli.js --output writes complete NDJSON file on disk matching stdout with -
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('runLp --sn fetches logs via subprocess from saved Download Cache JSON and emits NDJSON', () => {
+  const spawnCalls = [];
+  const savedCsvCalls = [];
+  const cachePath = '/cache/downloads/raw_NSBB22100D59F7B.json';
+  const cacheJson = JSON.stringify({
+    datas: [
+      {
+        FG_log_0: '1777815062 6 2004 2 1 128\n1777815382 1 2075 0 0',
+        __source__: '',
+        '__tag__:sn': 'NSBB22100D59F7B',
+        '__tag__:__receive_time__': '1777815400',
+      },
+    ],
+    count: 1,
+    total_size: 123,
+    sn: 'NSBB22100D59F7B',
+  });
+
+  const { io, stdout, stderr } = makeTestIo({
+    spawn: (cmd, args, opts) => {
+      spawnCalls.push({ cmd, args, opts });
+      return JSON.stringify({ saved: cachePath, sn: 'NSBB22100D59F7B', vin_sn: null }) + '\n';
+    },
+    readFile: filePath => {
+      assert.equal(filePath, cachePath);
+      return cacheJson;
+    },
+    saveConvertedCsv: (sn, csvText) => {
+      savedCsvCalls.push({ sn, csvText });
+    },
+  });
+
+  const code = runLp(['--sn', 'NSBB22100D59F7B'], io);
+
+  assert.equal(code, 0);
+  assert.equal(stderr(), '');
+  assert.equal(spawnCalls.length, 1);
+  assert.deepEqual(spawnCalls[0].args, ['query.py', '--sn', 'NSBB22100D59F7B', '--source', 'both']);
+  assert.deepEqual(spawnCalls[0].opts.stdio, ['ignore', 'pipe', 'pipe']);
+  assert.equal(savedCsvCalls.length, 1);
+  assert.equal(savedCsvCalls[0].sn, 'NSBB22100D59F7B');
+  assert.ok(savedCsvCalls[0].csvText.startsWith('FG_log_0,'));
+
+  const lines = parseNdjson(stdout());
+  assert.equal(lines.length, 3);
+  assert.deepEqual(lines[0], {
+    type: 'meta',
+    sn: 'NSBB22100D59F7B',
+    recordCount: 2,
+  });
+  assert.deepEqual(lines[1], {
+    type: 'record',
+    time: '2026-05-03 21:31:02',
+    eventId: 2004,
+    source: 'LTE',
+    message: 'Ble send pkt len: 128 to mcu',
+  });
+  assert.deepEqual(lines[2], {
+    type: 'record',
+    time: '2026-05-03 21:36:22',
+    eventId: 2075,
+    source: 'BLE',
+    message: 'celluar network working',
+  });
+});
+
+test('runLp --vin alone resolves to an SN and fetches logs without warning', () => {
+  const spawnCalls = [];
+  const cachePath = '/cache/downloads/raw_NSBB22100D59F7B.json';
+  const cacheJson = JSON.stringify({
+    datas: [{ FG_log_0: '1777815062 6 2004 2 1 128' }],
+    count: 1,
+    total_size: 40,
+    sn: 'NSBB22100D59F7B',
+  });
+
+  const { io, stdout, stderr } = makeTestIo({
+    spawn: (cmd, args) => {
+      spawnCalls.push({ cmd, args });
+      return JSON.stringify({
+        saved: cachePath,
+        sn: 'NSBB22100D59F7B',
+        vin_sn: 'NSBB22100D59F7B',
+      }) + '\n';
+    },
+    readFile: filePath => {
+      assert.equal(filePath, cachePath);
+      return cacheJson;
+    },
+  });
+
+  const code = runLp(['--vin', 'LSV2BDDG6SN016885'], io);
+
+  assert.equal(code, 0);
+  assert.equal(stderr(), '');
+  assert.equal(spawnCalls.length, 1);
+  assert.deepEqual(spawnCalls[0].args, ['query.py', '--vin', 'LSV2BDDG6SN016885', '--source', 'both']);
+
+  const lines = parseNdjson(stdout());
+  assert.equal(lines.length, 2);
+  assert.deepEqual(lines[0], {
+    type: 'meta',
+    sn: 'NSBB22100D59F7B',
+    recordCount: 1,
+  });
+  assert.equal('warning' in lines[0], false);
+  assert.equal(lines[1].eventId, 2004);
+});
+
+test('runLp forwards --start, --end, and --source to query.py and defaults --source to both', () => {
+  const spawnCalls = [];
+  const cachePath = '/cache/downloads/raw_NSBB22100D59F7B.json';
+  const cacheJson = JSON.stringify({ datas: [], sn: 'NSBB22100D59F7B' });
+
+  const { io, stdout, stderr } = makeTestIo({
+    spawn: (cmd, args) => {
+      spawnCalls.push(args);
+      return JSON.stringify({ saved: cachePath, sn: 'NSBB22100D59F7B', vin_sn: null });
+    },
+    readFile: () => cacheJson,
+  });
+
+  const code = runLp(
+    ['--sn', 'NSBB22100D59F7B', '--start', '2026-05-01', '--end', '2026-05-03', '--source', 'aliyun'],
+    io
+  );
+
+  assert.equal(code, 0);
+  assert.equal(stderr(), '');
+  assert.deepEqual(spawnCalls[0], [
+    'query.py',
+    '--sn', 'NSBB22100D59F7B',
+    '--start', '2026-05-01',
+    '--end', '2026-05-03',
+    '--source', 'aliyun',
+  ]);
+  const lines = parseNdjson(stdout());
+  assert.deepEqual(lines, [{ type: 'meta', sn: 'NSBB22100D59F7B', recordCount: 0 }]);
+
+  const tencent = makeTestIo({
+    spawn: (cmd, args) => {
+      spawnCalls.push(args);
+      return JSON.stringify({ saved: cachePath, sn: 'NSBB22100D59F7B', vin_sn: null });
+    },
+    readFile: () => cacheJson,
+  });
+  assert.equal(runLp(['--sn', 'NSBB22100D59F7B', '--source', 'tencent'], tencent.io), 0);
+  assert.deepEqual(spawnCalls[1], ['query.py', '--sn', 'NSBB22100D59F7B', '--source', 'tencent']);
+});
+
+test('runLp rejects invalid --source values without spawning subprocess', () => {
+  let spawned = false;
+  const { io, stdout, stderr } = makeTestIo({
+    spawn: () => {
+      spawned = true;
+      return '{}';
+    },
+  });
+
+  const code = runLp(['--sn', 'NSBB22100D59F7B', '--source', 'aws'], io);
+  assertJsonError(code, stdout(), stderr(), /--source/);
+  assert.equal(spawned, false);
+});
+
+test('runLp includes VIN-mismatch warning in meta line when SN and resolved VIN SN differ', () => {
+  const spawnCalls = [];
+  const cachePath = '/cache/downloads/raw_NSBB22100D59F7B.json';
+  const cacheJson = JSON.stringify({
+    datas: [{ FG_log_0: '1777815062 6 2004 2 1 128' }],
+    sn: 'NSBB22100D59F7B',
+  });
+
+  const { io, stdout, stderr } = makeTestIo({
+    spawn: (cmd, args) => {
+      spawnCalls.push(args);
+      return JSON.stringify({
+        saved: cachePath,
+        sn: 'NSBB22100D59F7B',
+        vin_sn: 'NSB023567819006',
+      });
+    },
+    readFile: () => cacheJson,
+  });
+
+  const code = runLp(['--sn', 'NSBB22100D59F7B', '--vin', 'LSV2BDDG6SN016885'], io);
+
+  assert.equal(code, 0);
+  assert.equal(stderr(), '');
+  assert.deepEqual(spawnCalls[0], [
+    'query.py',
+    '--sn', 'NSBB22100D59F7B',
+    '--vin', 'LSV2BDDG6SN016885',
+    '--source', 'both',
+  ]);
+  const lines = parseNdjson(stdout());
+  assert.equal(lines.length, 2);
+  assert.deepEqual(lines[0], {
+    type: 'meta',
+    sn: 'NSBB22100D59F7B',
+    recordCount: 1,
+    warning: 'The current SN and VIN do not match.',
+  });
+});
+
+test('runLp omits warning in meta line when SN and VIN match or VIN is unresolved', () => {
+  const cachePath = '/cache/downloads/raw_NSBB22100D59F7B.json';
+  const cacheJson = JSON.stringify({ datas: [], sn: 'NSBB22100D59F7B' });
+
+  for (const vinSn of ['NSBB22100D59F7B', 'nsbb22100d59f7b', null]) {
+    const { io, stdout, stderr } = makeTestIo({
+      spawn: () => JSON.stringify({
+        saved: cachePath,
+        sn: 'NSBB22100D59F7B',
+        vin_sn: vinSn,
+      }),
+      readFile: () => cacheJson,
+    });
+
+    const code = runLp(['--sn', 'NSBB22100D59F7B', '--vin', 'LSV2BDDG6SN016885'], io);
+    assert.equal(code, 0);
+    assert.equal(stderr(), '');
+    const [meta] = parseNdjson(stdout());
+    assert.deepEqual(meta, {
+      type: 'meta',
+      sn: 'NSBB22100D59F7B',
+      recordCount: 0,
+    });
+    assert.equal('warning' in meta, false);
+  }
+});
+
+test('runLp parses inline datas fallback when query.py returns datas directly on stdout', () => {
+  let readFileCalled = false;
+  const { io, stdout, stderr } = makeTestIo({
+    spawn: () => JSON.stringify({
+      datas: [
+        { FG_log_0: '1777815062 6 2004 2 1 128' },
+        { FG_log_0: '1777815382 1 2075 0 0' },
+      ],
+      count: 2,
+      total_size: 90,
+      sn: 'NSBB22100D59F7B',
+      vin_sn: null,
+    }),
+    readFile: () => {
+      readFileCalled = true;
+      throw new Error('unexpected readFile');
+    },
+  });
+
+  const code = runLp(['--sn', 'NSBB22100D59F7B'], io);
+
+  assert.equal(code, 0);
+  assert.equal(stderr(), '');
+  assert.equal(readFileCalled, false);
+  const lines = parseNdjson(stdout());
+  assert.equal(lines.length, 3);
+  assert.deepEqual(lines[0], {
+    type: 'meta',
+    sn: 'NSBB22100D59F7B',
+    recordCount: 2,
+  });
+  assert.deepEqual(lines[1], {
+    type: 'record',
+    time: '2026-05-03 21:31:02',
+    eventId: 2004,
+    source: 'LTE',
+    message: 'Ble send pkt len: 128 to mcu',
+  });
+  assert.deepEqual(lines[2], {
+    type: 'record',
+    time: '2026-05-03 21:36:22',
+    eventId: 2075,
+    source: 'BLE',
+    message: 'celluar network working',
+  });
+});
+
+test('runLp handles local content fallback and plain CSV saved fallback from query.py', () => {
+  const localFallback = makeTestIo({
+    spawn: () => JSON.stringify({
+      source: 'local',
+      filename: '/repo/raw_NSBB22100D59F7B.csv',
+      content: SAMPLE_RAW,
+    }),
+    readFile: () => { throw new Error('unexpected readFile'); },
+  });
+  const localCode = runLp(['--sn', 'NSBB22100D59F7B'], localFallback.io);
+  assert.equal(localCode, 0);
+  assert.equal(localFallback.stderr(), '');
+  const localLines = parseNdjson(localFallback.stdout());
+  assert.equal(localLines.length, 3);
+  assert.deepEqual(localLines[0], { type: 'meta', sn: 'NSBB22100D59F7B', recordCount: 2 });
+
+  const plainSaved = makeTestIo({
+    spawn: () => JSON.stringify({
+      saved: '/cache/raw_NSBB22100D59F7B.csv',
+      sn: 'NSBB22100D59F7B',
+      vin_sn: null,
+    }),
+    readFile: () => SAMPLE_RAW,
+  });
+  const plainCode = runLp(['--sn', 'NSBB22100D59F7B'], plainSaved.io);
+  assert.equal(plainCode, 0);
+  assert.equal(plainSaved.stderr(), '');
+  const plainLines = parseNdjson(plainSaved.stdout());
+  assert.equal(plainLines.length, 3);
+  assert.deepEqual(plainLines[0], { type: 'meta', sn: 'NSBB22100D59F7B', recordCount: 2 });
+});
+
+test('runLp extracts JSON error from subprocess stdout on non-zero exit', () => {
+  const { io, stdout, stderr } = makeTestIo({
+    spawn: () => {
+      const err = new Error('Command failed: python query.py');
+      err.status = 2;
+      err.stdout = JSON.stringify({ error: 'could not resolve SN from VIN LSV2BDDG6SN016885' }) + '\n';
+      err.stderr = '[dbg] verbose query.py stderr noise\n';
+      throw err;
+    },
+  });
+
+  const code = runLp(['--vin', 'LSV2BDDG6SN016885'], io);
+  const errObj = assertJsonError(code, stdout(), stderr());
+  assert.equal(errObj.error, 'could not resolve SN from VIN LSV2BDDG6SN016885');
+});
+
+test('runLp falls back to subprocess stderr or error message on non-zero exit without JSON stdout', () => {
+  const withStderr = makeTestIo({
+    spawn: () => {
+      const err = new Error('Command failed: python query.py');
+      err.status = 1;
+      err.stdout = '';
+      err.stderr = 'Traceback: network unreachable\n';
+      throw err;
+    },
+  });
+  const stderrCode = runLp(['--sn', 'NSBB22100D59F7B'], withStderr.io);
+  const stderrObj = assertJsonError(stderrCode, withStderr.stdout(), withStderr.stderr());
+  assert.equal(stderrObj.error, 'Traceback: network unreachable');
+
+  const plainError = makeTestIo({
+    spawn: () => {
+      throw new Error('spawn ENOENT');
+    },
+  });
+  const plainCode = runLp(['--sn', 'NSBB22100D59F7B'], plainError.io);
+  const plainObj = assertJsonError(plainCode, plainError.stdout(), plainError.stderr());
+  assert.equal(plainObj.error, 'spawn ENOENT');
+});
+
+test('runLp emits JSON error on stderr when subprocess returns error JSON or invalid JSON on exit 0', () => {
+  const errorJson = makeTestIo({
+    spawn: () => JSON.stringify({ error: 'No valid cloud provider configured' }) + '\n',
+  });
+  const errCode = runLp(['--sn', 'NSBB22100D59F7B'], errorJson.io);
+  const errObj = assertJsonError(errCode, errorJson.stdout(), errorJson.stderr());
+  assert.equal(errObj.error, 'No valid cloud provider configured');
+
+  const invalidJson = makeTestIo({
+    spawn: () => 'not valid json',
+  });
+  const badCode = runLp(['--sn', 'NSBB22100D59F7B'], invalidJson.io);
+  assertJsonError(badCode, invalidJson.stdout(), invalidJson.stderr(), /invalid JSON response from query\.py/);
+});
+
+test('runLp rejects invalid --sn in cloud mode and --file combined with --vin without spawning', () => {
+  let spawned = false;
+  const badSn = makeTestIo({
+    spawn: () => { spawned = true; return '{}'; },
+  });
+  const badSnCode = runLp(['--sn', 'SHORT'], badSn.io);
+  assertJsonError(badSnCode, badSn.stdout(), badSn.stderr());
+  assert.equal(spawned, false);
+
+  const fileWithVin = makeTestIo({
+    spawn: () => { spawned = true; return '{}'; },
+  });
+  const comboCode = runLp(['--file', 'raw_NSB023567819006.txt', '--vin', 'LSV2BDDG6SN016885'], fileWithVin.io);
+  assertJsonError(comboCode, fileWithVin.stdout(), fileWithVin.stderr(), /--vin/);
+  assert.equal(spawned, false);
+});
+
+test('runLp applies --tz and --output on cloud fetch path and validates them before spawning', () => {
+  const writes = [];
+  const cachePath = '/cache/downloads/raw_NSBB22100D59F7B.json';
+  const cacheJson = JSON.stringify({
+    datas: [{ FG_log_0: '1777815062 6 2004 2 1 128' }],
+    sn: 'NSBB22100D59F7B',
+  });
+
+  const { io, stdout, stderr } = makeTestIo({
+    spawn: () => JSON.stringify({ saved: cachePath, sn: 'NSBB22100D59F7B', vin_sn: null }),
+    readFile: () => cacheJson,
+    writeFile: (filePath, data) => { writes.push({ filePath, data }); },
+  });
+
+  const code = runLp(
+    ['--sn', 'NSBB22100D59F7B', '--tz', '0', '--output', 'cloud/out.ndjson'],
+    io
+  );
+
+  assert.equal(code, 0);
+  assert.equal(stderr(), '');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].filePath, 'cloud/out.ndjson');
+  assert.equal(writes[0].data, stdout());
+
+  const lines = parseNdjson(stdout());
+  assert.equal(lines.length, 2);
+  assert.deepEqual(lines[0], { type: 'meta', sn: 'NSBB22100D59F7B', recordCount: 1 });
+  assert.equal(lines[1].time, '2026-05-03 13:31:02');
+
+  let spawned = false;
+  const badTz = makeTestIo({
+    spawn: () => { spawned = true; return '{}'; },
+  });
+  assertJsonError(runLp(['--sn', 'NSBB22100D59F7B', '--tz', 'bad'], badTz.io), badTz.stdout(), badTz.stderr(), /--tz/);
+  assert.equal(spawned, false);
+
+  const emptyOut = makeTestIo({
+    spawn: () => { spawned = true; return '{}'; },
+  });
+  assertJsonError(runLp(['--sn', 'NSBB22100D59F7B', '--output', ''], emptyOut.io), emptyOut.stdout(), emptyOut.stderr(), /--output/);
+  assert.equal(spawned, false);
 });
