@@ -82,3 +82,17 @@ Tests use Node's built-in `node:test` — zero extra dependencies. Coverage per 
 - `routes.test.js` — end-to-end pipeline through `handleParseRequest` without Express
 - `marks.test.js` — MARKS drop-down entries (`public/marks.js`): line order, grouping adjacent lines into blocks, label format, message truncation, marks outside the loaded records
 - `shortcuts.test.js` — filter-shortcut slots (`public/shortcuts.js`): persistence, rename/label fallback, clear, six-slot limit, corrupt storage, Alt+1..6 key mapping
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as markdown under `.scratch/<feature>/` in this repo. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The default five roles, recorded as a `Status:` line in each issue file. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
