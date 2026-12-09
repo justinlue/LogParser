@@ -36,15 +36,36 @@ function makeTestIo(overrides = {}) {
   };
 }
 
+function parseNdjson(text) {
+  assert.ok(text.endsWith('\n'), 'NDJSON output should end with a newline');
+  const trimmed = text.trim();
+  if (trimmed === '') return [];
+  return trimmed.split('\n').map(line => JSON.parse(line));
+}
+
+function assertJsonError(code, stdout, stderr, pattern) {
+  assert.equal(code, 1);
+  assert.equal(stdout, '');
+  assert.ok(stderr.endsWith('\n'), 'stderr should end with a newline');
+  const lines = stderr.trim().split('\n');
+  assert.equal(lines.length, 1, 'stderr should contain a single JSON error line');
+  const errObj = JSON.parse(lines[0]);
+  assert.equal(typeof errObj.error, 'string');
+  assert.ok(errObj.error.length > 0);
+  if (pattern) {
+    assert.match(errObj.error, pattern);
+  }
+  return errObj;
+}
+
 test('runLp --file emits NDJSON with meta line first then record lines', () => {
   const { io, stdout, stderr } = makeTestIo();
   const code = runLp(['--file', 'raw_NSB023567819006.txt'], io);
 
   assert.equal(code, 0);
   assert.equal(stderr(), '');
-  assert.ok(stdout().endsWith('\n'), 'output should end with a newline');
 
-  const lines = stdout().trim().split('\n').map(line => JSON.parse(line));
+  const lines = parseNdjson(stdout());
   assert.equal(lines.length, 3);
   assert.deepEqual(lines[0], {
     type: 'meta',
@@ -80,7 +101,7 @@ test('runLp --file extracts SN from basename when given a path with directories'
   assert.equal(code, 0);
   assert.equal(stderr(), '');
   assert.equal(readPath, 'downloads/sub/raw_NSB023567819006.log');
-  const [meta] = stdout().trim().split('\n').map(line => JSON.parse(line));
+  const [meta] = parseNdjson(stdout());
   assert.deepEqual(meta, {
     type: 'meta',
     sn: 'NSB023567819006',
@@ -94,7 +115,7 @@ test('runLp --sn overrides filename-derived SN for non-conforming filenames', ()
 
   assert.equal(code, 0);
   assert.equal(stderr(), '');
-  const [meta] = stdout().trim().split('\n').map(line => JSON.parse(line));
+  const [meta] = parseNdjson(stdout());
   assert.deepEqual(meta, {
     type: 'meta',
     sn: 'NSBB22100D59F7B',
@@ -106,32 +127,21 @@ test('runLp emits JSON error on stderr and exits non-zero for non-conforming fil
   const { io, stdout, stderr } = makeTestIo();
   const code = runLp(['--file', 'badname.txt'], io);
 
-  assert.notEqual(code, 0);
-  assert.equal(stdout(), '');
-  const errObj = JSON.parse(stderr().trim());
-  assert.equal(typeof errObj.error, 'string');
-  assert.match(errObj.error, /filename must match/);
+  assertJsonError(code, stdout(), stderr(), /filename must match/);
 });
 
 test('runLp emits JSON error on stderr and exits non-zero for invalid --sn override', () => {
   const { io, stdout, stderr } = makeTestIo();
   const code = runLp(['--file', 'adhoc_dump.txt', '--sn', 'TOO_SHORT'], io);
 
-  assert.notEqual(code, 0);
-  assert.equal(stdout(), '');
-  const errObj = JSON.parse(stderr().trim());
-  assert.equal(typeof errObj.error, 'string');
-  assert.ok(errObj.error.length > 0);
+  assertJsonError(code, stdout(), stderr());
 });
 
 test('runLp emits JSON error on stderr and exits non-zero when --file is missing', () => {
   const { io, stdout, stderr } = makeTestIo();
   const code = runLp([], io);
 
-  assert.notEqual(code, 0);
-  assert.equal(stdout(), '');
-  const errObj = JSON.parse(stderr().trim());
-  assert.match(errObj.error, /--file/);
+  assertJsonError(code, stdout(), stderr(), /--file/);
 });
 
 test('runLp emits JSON error on stderr and exits non-zero when file is missing or unreadable', () => {
@@ -144,10 +154,7 @@ test('runLp emits JSON error on stderr and exits non-zero when file is missing o
   });
   const code = runLp(['--file', 'raw_NSB023567819006.txt'], io);
 
-  assert.notEqual(code, 0);
-  assert.equal(stdout(), '');
-  const errObj = JSON.parse(stderr().trim());
-  assert.match(errObj.error, /ENOENT/);
+  assertJsonError(code, stdout(), stderr(), /ENOENT/);
 });
 
 test('runLp emits JSON error on stderr and exits non-zero when file cannot be read (EACCES)', () => {
@@ -160,10 +167,7 @@ test('runLp emits JSON error on stderr and exits non-zero when file cannot be re
   });
   const code = runLp(['--file', 'raw_NSB023567819006.txt'], io);
 
-  assert.notEqual(code, 0);
-  assert.equal(stdout(), '');
-  const errObj = JSON.parse(stderr().trim());
-  assert.match(errObj.error, /EACCES/);
+  assertJsonError(code, stdout(), stderr(), /EACCES/);
 });
 
 test('runLp emits meta line with recordCount 0 and no record lines on empty parse', () => {
@@ -174,9 +178,9 @@ test('runLp emits meta line with recordCount 0 and no record lines on empty pars
 
   assert.equal(code, 0);
   assert.equal(stderr(), '');
-  const rawLines = stdout().trim().split('\n');
-  assert.equal(rawLines.length, 1);
-  assert.deepEqual(JSON.parse(rawLines[0]), {
+  const lines = parseNdjson(stdout());
+  assert.equal(lines.length, 1);
+  assert.deepEqual(lines[0], {
     type: 'meta',
     sn: 'NSB023567819006',
     recordCount: 0,
@@ -199,7 +203,7 @@ test('runLp loads default Dictionary from event_trace.csv and reads real file wh
 
     assert.equal(code, 0);
     assert.equal(err, '');
-    const lines = out.trim().split('\n').map(line => JSON.parse(line));
+    const lines = parseNdjson(out);
     assert.equal(lines.length, 3);
     assert.deepEqual(lines[0], {
       type: 'meta',
@@ -224,7 +228,7 @@ test('cli.js runs as a standalone entry point and emits NDJSON on stdout', () =>
     const stdout = execFileSync(process.execPath, [CLI_PATH, '--file', filePath], {
       encoding: 'utf8',
     });
-    const lines = stdout.trim().split('\n').map(line => JSON.parse(line));
+    const lines = parseNdjson(stdout);
     assert.equal(lines.length, 3);
     assert.deepEqual(lines[0], {
       type: 'meta',
@@ -244,7 +248,7 @@ test('runLp --tz 0 formats record times in UTC and --tz 8 formats in UTC+8', () 
 
   assert.equal(utcCode, 0);
   assert.equal(utc.stderr(), '');
-  const utcLines = utc.stdout().trim().split('\n').map(line => JSON.parse(line));
+  const utcLines = parseNdjson(utc.stdout());
   assert.equal(utcLines[1].time, '2026-05-03 13:31:02');
   assert.equal(utcLines[2].time, '2026-05-03 13:36:22');
 
@@ -253,7 +257,7 @@ test('runLp --tz 0 formats record times in UTC and --tz 8 formats in UTC+8', () 
 
   assert.equal(utcPlus8Code, 0);
   assert.equal(utcPlus8.stderr(), '');
-  const utcPlus8Lines = utcPlus8.stdout().trim().split('\n').map(line => JSON.parse(line));
+  const utcPlus8Lines = parseNdjson(utcPlus8.stdout());
   assert.equal(utcPlus8Lines[1].time, '2026-05-03 21:31:02');
   assert.equal(utcPlus8Lines[2].time, '2026-05-03 21:36:22');
 });
@@ -267,7 +271,7 @@ test('runLp omitting --tz with no TIMEZONE_OFFSET_HOURS defaults to UTC+8 withou
 
   assert.equal(code, 0);
   assert.equal(defaulted.stderr(), '');
-  const lines = defaulted.stdout().trim().split('\n').map(line => JSON.parse(line));
+  const lines = parseNdjson(defaulted.stdout());
   assert.equal(lines[1].time, '2026-05-03 21:31:02');
 });
 
@@ -276,20 +280,20 @@ test('runLp falls back to TIMEZONE_OFFSET_HOURS env var when --tz is omitted and
   const envCode = runLp(['--file', 'raw_NSB023567819006.txt'], fromEnv.io);
   assert.equal(envCode, 0);
   assert.equal(fromEnv.stderr(), '');
-  const envLines = fromEnv.stdout().trim().split('\n').map(line => JSON.parse(line));
+  const envLines = parseNdjson(fromEnv.stdout());
   assert.equal(envLines[1].time, '2026-05-03 13:31:02');
 
   const flagWins = makeTestIo({ env: { TIMEZONE_OFFSET_HOURS: '0' } });
   const flagCode = runLp(['--file', 'raw_NSB023567819006.txt', '--tz', '2'], flagWins.io);
   assert.equal(flagCode, 0);
   assert.equal(flagWins.stderr(), '');
-  const flagLines = flagWins.stdout().trim().split('\n').map(line => JSON.parse(line));
+  const flagLines = parseNdjson(flagWins.stdout());
   assert.equal(flagLines[1].time, '2026-05-03 15:31:02');
 
   const invalidEnv = makeTestIo({ env: { TIMEZONE_OFFSET_HOURS: 'not-a-number' } });
   const invalidEnvCode = runLp(['--file', 'raw_NSB023567819006.txt'], invalidEnv.io);
   assert.equal(invalidEnvCode, 0);
-  const invalidEnvLines = invalidEnv.stdout().trim().split('\n').map(line => JSON.parse(line));
+  const invalidEnvLines = parseNdjson(invalidEnv.stdout());
   assert.equal(invalidEnvLines[1].time, '2026-05-03 21:31:02');
 });
 
@@ -298,14 +302,14 @@ test('runLp supports negative --tz values in both space-separated and equals for
   const spacedCode = runLp(['--file', 'raw_NSB023567819006.txt', '--tz', '-5'], spaced.io);
   assert.equal(spacedCode, 0);
   assert.equal(spaced.stderr(), '');
-  const spacedLines = spaced.stdout().trim().split('\n').map(line => JSON.parse(line));
+  const spacedLines = parseNdjson(spaced.stdout());
   assert.equal(spacedLines[1].time, '2026-05-03 08:31:02');
 
   const equalsForm = makeTestIo();
   const equalsCode = runLp(['--file', 'raw_NSB023567819006.txt', '--tz=-5'], equalsForm.io);
   assert.equal(equalsCode, 0);
   assert.equal(equalsForm.stderr(), '');
-  const equalsLines = equalsForm.stdout().trim().split('\n').map(line => JSON.parse(line));
+  const equalsLines = parseNdjson(equalsForm.stdout());
   assert.equal(equalsLines[1].time, '2026-05-03 08:31:02');
 });
 
@@ -313,10 +317,7 @@ test('runLp emits JSON error on stderr and exits non-zero for invalid --tz value
   for (const bad of ['abc', '', '   ', 'Infinity']) {
     const { io, stdout, stderr } = makeTestIo();
     const code = runLp(['--file', 'raw_NSB023567819006.txt', '--tz', bad], io);
-    assert.notEqual(code, 0, `expected non-zero exit for --tz ${JSON.stringify(bad)}`);
-    assert.equal(stdout(), '');
-    const errObj = JSON.parse(stderr().trim());
-    assert.match(errObj.error, /--tz/);
+    assertJsonError(code, stdout(), stderr(), /--tz/);
   }
 });
 
@@ -336,7 +337,7 @@ test('runLp --output writes the exact same complete NDJSON stream as stdout to t
   assert.equal(writes[0].filePath, 'out/result.ndjson');
   assert.equal(writes[0].data, stdout());
 
-  const lines = writes[0].data.trim().split('\n').map(line => JSON.parse(line));
+  const lines = parseNdjson(writes[0].data);
   assert.equal(lines.length, 3);
   assert.deepEqual(lines[0], { type: 'meta', sn: 'NSB023567819006', recordCount: 2 });
   assert.equal(lines[1].time, '2026-05-03 13:31:02');
@@ -351,21 +352,15 @@ test('runLp --output emits JSON error on stderr and nothing on stdout when writi
     },
   });
   const failCode = runLp(['--file', 'raw_NSB023567819006.txt', '--output', '/readonly/out.ndjson'], failWrite.io);
-  assert.notEqual(failCode, 0);
-  assert.equal(failWrite.stdout(), '');
-  const failErr = JSON.parse(failWrite.stderr().trim());
-  assert.match(failErr.error, /EACCES/);
+  assertJsonError(failCode, failWrite.stdout(), failWrite.stderr(), /EACCES/);
 
   let writeCalled = false;
   const emptyPath = makeTestIo({
     writeFile: () => { writeCalled = true; },
   });
   const emptyCode = runLp(['--file', 'raw_NSB023567819006.txt', '--output', ''], emptyPath.io);
-  assert.notEqual(emptyCode, 0);
-  assert.equal(emptyPath.stdout(), '');
+  assertJsonError(emptyCode, emptyPath.stdout(), emptyPath.stderr(), /--output/);
   assert.equal(writeCalled, false);
-  const emptyErr = JSON.parse(emptyPath.stderr().trim());
-  assert.match(emptyErr.error, /--output/);
 });
 
 test('cli.js --output writes complete NDJSON file on disk matching stdout with --tz applied', () => {
@@ -381,8 +376,7 @@ test('cli.js --output writes complete NDJSON file on disk matching stdout with -
     );
     const written = fs.readFileSync(outPath, 'utf8');
     assert.equal(written, stdout);
-    assert.ok(written.endsWith('\n'));
-    const lines = written.trim().split('\n').map(line => JSON.parse(line));
+    const lines = parseNdjson(written);
     assert.equal(lines.length, 3);
     assert.deepEqual(lines[0], { type: 'meta', sn: 'NSB023567819006', recordCount: 2 });
     assert.equal(lines[1].time, '2026-05-03 13:31:02');
