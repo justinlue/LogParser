@@ -4,11 +4,15 @@
 
 **Blocked by:** 03 — Cloud fetch path
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `--times-only` with `--sn` emits exactly one meta line containing `type`, `sn`, `vin_sn`, and `receiveTimes`
-- [ ] `receiveTimes` is a sorted array of epoch-second numbers
-- [ ] No record lines are emitted
-- [ ] `--times-only` with `--file` emits JSON error on stderr and exits non-zero
-- [ ] Subprocess failure in times-only mode emits JSON error on stderr and exits non-zero
-- [ ] Tests assert meta-line shape, absence of record lines, and the `--file` error path
+- [x] `--times-only` with `--sn` emits exactly one meta line containing `type`, `sn`, `vin_sn`, and `receiveTimes`
+- [x] `receiveTimes` is a sorted array of epoch-second numbers
+- [x] No record lines are emitted
+- [x] `--times-only` with `--file` emits JSON error on stderr and exits non-zero
+- [x] Subprocess failure in times-only mode emits JSON error on stderr and exits non-zero
+- [x] Tests assert meta-line shape, absence of record lines, and the `--file` error path
+
+## Comments
+
+- Implemented on branch `feat/lp-cli` in commit `529028d` (code review fixes in `b6fcc2a`). All acceptance criteria verified via `npm test` (136/136 passing).

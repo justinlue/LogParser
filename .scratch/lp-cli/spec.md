@@ -1,6 +1,6 @@
 # lp CLI: SN log retrieval and agent-ready NDJSON output
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 
@@ -69,3 +69,7 @@ A standalone Node CLI, run as `npm run lp -- --sn <SN> ...`, that retrieves logs
 - Domain vocabulary follows `GLOSSARY.md` (Record, Subsystem, Cloud Provider, Receive Time, Download Cache). The code-level `source` field on a Record means Subsystem; the `--source` flag means Cloud Provider.
 - Decisions and rationale are recorded in `docs/adr/0001-ndjson-meta-first-output.md` and `docs/adr/0002-query-py-subprocess.md`.
 - Implementation should proceed via the repo's issue-tracker workflow: split this spec into numbered issues under this feature directory.
+
+## Comments
+
+- All 4 tickets (`01`–`04`) implemented, reviewed, and resolved on integration branch `feat/lp-cli` (latest code commit `b6fcc2a`, 136/136 tests passing).

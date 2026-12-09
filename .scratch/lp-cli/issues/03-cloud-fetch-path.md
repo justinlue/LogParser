@@ -4,14 +4,18 @@
 
 **Blocked by:** 01 — Scaffold, `--file` path, and core NDJSON contract
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `--sn <SN>` fetches logs from the cloud and emits the standard NDJSON stream
-- [ ] `--vin <VIN>` alone resolves to an SN and fetches logs
-- [ ] `--start` and `--end` are forwarded to the query script
-- [ ] `--source` is forwarded to the query script; default is `both`
-- [ ] VIN-mismatch warning appears in the meta line when SN and resolved VIN SN differ
-- [ ] Subprocess failure emits JSON error on stderr and exits non-zero
-- [ ] Tests use a fake subprocess returning canned query-script outcomes (saved-path, inline fallback, error)
-- [ ] Tests assert the VIN-mismatch warning path
-- [ ] Tests assert subprocess failure produces the correct stderr output and exit code
+- [x] `--sn <SN>` fetches logs from the cloud and emits the standard NDJSON stream
+- [x] `--vin <VIN>` alone resolves to an SN and fetches logs
+- [x] `--start` and `--end` are forwarded to the query script
+- [x] `--source` is forwarded to the query script; default is `both`
+- [x] VIN-mismatch warning appears in the meta line when SN and resolved VIN SN differ
+- [x] Subprocess failure emits JSON error on stderr and exits non-zero
+- [x] Tests use a fake subprocess returning canned query-script outcomes (saved-path, inline fallback, error)
+- [x] Tests assert the VIN-mismatch warning path
+- [x] Tests assert subprocess failure produces the correct stderr output and exit code
+
+## Comments
+
+- Implemented on branch `feat/lp-cli` in commit `da44c7e` (code review fixes in `b6fcc2a`). All acceptance criteria verified via `npm test` (136/136 passing).
